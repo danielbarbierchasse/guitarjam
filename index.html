@@ -1,0 +1,254 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>GuitarJam</title>
+  <style>
+    :root { --bg:#141210; --panel:#1f1b18; --border:#3a312a; --txt:#f3ece4; --muted:#a89b8e; --accent:#e07a22; --red:#b83b2a; }
+    * { box-sizing:border-box; margin:0; padding:0; }
+    html, body { width:100%; height:100dvh; overflow:hidden; background:var(--bg); color:var(--txt); font:12px/1.25 system-ui,-apple-system,sans-serif; }
+    .app { height:100%; display:grid; grid-template-rows:auto auto 1fr auto; gap:6px; padding:8px; }
+    .row { display:flex; align-items:center; gap:6px; background:var(--panel); border:1px solid var(--border); border-radius:6px; padding:6px 8px; }
+    .title { font-weight:700; color:#f0b26a; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; flex:1; }
+    button, input[type="range"], select { accent-color:var(--accent); }
+    button { background:#2b2520; color:var(--txt); border:1px solid #4a3f36; border-radius:5px; padding:4px 8px; font-size:11px; cursor:pointer; }
+    button.primary { background:var(--accent); color:#141210; border-color:var(--accent); font-weight:700; }
+    button.active { background:var(--red); border-color:var(--red); }
+    .bar { width:100%; height:6px; border-radius:999px; background:#2b2520; overflow:hidden; cursor:pointer; }
+    .fill { height:100%; width:0%; background:var(--accent); }
+    .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:6px; min-height:0; }
+    .box { background:var(--panel); border:1px solid var(--border); border-radius:6px; padding:6px 8px; display:flex; flex-direction:column; gap:5px; min-height:0; }
+    .list { overflow:auto; display:flex; flex-direction:column; gap:3px; flex:1; }
+    .track { padding:4px 6px; border-radius:4px; background:#171412; cursor:pointer; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    .track.on { outline:1px solid var(--accent); color:#f0b26a; }
+    .leds { display:flex; gap:4px; }
+    .led { flex:1; height:8px; border-radius:3px; background:#2b2520; }
+    .led.on { background:#f0b26a; }
+    .led.acc.on { background:#e04836; }
+    .mini { display:flex; align-items:center; justify-content:space-between; gap:6px; font-size:11px; color:var(--muted); }
+    input[type="file"] { display:none; }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <div class="row">
+      <button class="primary" id="playBtn">Play</button>
+      <div class="title" id="trackName">Aucune piste</div>
+      <label class="row" style="padding:3px 7px;cursor:pointer;">
+        + Audio <input type="file" id="fileInput" accept="audio/*" multiple />
+      </label>
+    </div>
+
+    <div class="row" style="flex-direction:column;gap:4px;">
+      <div class="bar" id="seekBar"><div class="fill" id="seekFill"></div></div>
+      <div class="mini">
+        <span id="timeTxt">0:00 / 0:00</span>
+        <label>Vitesse <input type="range" id="speed" min="0.6" max="1.25" step="0.05" value="1" style="width:72px;vertical-align:middle;" /> <span id="speedTxt">1.00×</span></label>
+      </div>
+    </div>
+
+    <div class="grid2">
+      <div class="box">
+        <div class="mini"><span>Playlist</span><span id="countTxt">0</span></div>
+        <div class="list" id="playlist"></div>
+      </div>
+      <div class="box">
+        <div class="mini">
+          <button id="metroBtn">Métronome</button>
+          <span id="bpmTxt">-- BPM</span>
+        </div>
+        <div class="leds" id="leds"></div>
+        <div class="mini">
+          <button id="halfBtn">÷2</button>
+          <button id="tapBtn">Tap</button>
+          <button id="dblBtn">×2</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="mini">
+      <span>Boucle A-B :</span>
+      <button id="aBtn">A</button>
+      <button id="bBtn">B</button>
+      <button id="clrBtn">Off</button>
+      <span id="loopTxt">--</span>
+    </div>
+  </div>
+
+  <audio id="audio"></audio>
+  <script>
+    const audio = document.getElementById('audio');
+    const playBtn = document.getElementById('playBtn');
+    const fileInput = document.getElementById('fileInput');
+    const playlistEl = document.getElementById('playlist');
+    const trackName = document.getElementById('trackName');
+    const countTxt = document.getElementById('countTxt');
+    const seekBar = document.getElementById('seekBar');
+    const seekFill = document.getElementById('seekFill');
+    const timeTxt = document.getElementById('timeTxt');
+    const speed = document.getElementById('speed');
+    const speedTxt = document.getElementById('speedTxt');
+    const metroBtn = document.getElementById('metroBtn');
+    const bpmTxt = document.getElementById('bpmTxt');
+    const ledsEl = document.getElementById('leds');
+    const aBtn = document.getElementById('aBtn'), bBtn = document.getElementById('bBtn'), clrBtn = document.getElementById('clrBtn'), loopTxt = document.getElementById('loopTxt');
+
+    let tracks = [], current = -1, loopA = null, loopB = null;
+    let bpm = 120, metroOn = false, metroTimer = null, beat = 0, ctx = null, taps = [];
+
+    const leds = Array.from({length:4}, (_,i) => {
+      const d = document.createElement('div');
+      d.className = 'led' + (i===0?' acc':'');
+      ledsEl.appendChild(d);
+      return d;
+    });
+
+    const fmt = s => !isFinite(s) ? '0:00' : `${Math.floor(s/60)}:${String(Math.floor(s%60)).padStart(2,'0')}`;
+
+    function renderList() {
+      playlistEl.innerHTML = '';
+      countTxt.textContent = tracks.length;
+      tracks.forEach((t, i) => {
+        const el = document.createElement('div');
+        el.className = 'track' + (i === current ? ' on' : '');
+        el.textContent = t.name;
+        el.onclick = () => loadTrack(i, true);
+        playlistEl.appendChild(el);
+      });
+    }
+
+    async function detectBpm(file) {
+      bpmTxt.textContent = 'Scan...';
+      try {
+        const ac = new (window.AudioContext || window.webkitAudioContext)();
+        const buf = await ac.decodeAudioData(await file.arrayBuffer());
+        const data = buf.getChannelData(0);
+        const rate = buf.sampleRate;
+        const step = Math.floor(rate / 100);
+        const peaks = [];
+        for (let i = 0; i < data.length; i += step) {
+          let e = 0;
+          for (let j = 0; j < step && i+j < data.length; j++) e += Math.abs(data[i+j]);
+          peaks.push(e / step);
+        }
+        const avg = peaks.reduce((a,b)=>a+b,0) / peaks.length;
+        const hits = [];
+        for (let i = 1; i < peaks.length-1; i++) {
+          if (peaks[i] > avg * 1.45 && peaks[i] >= peaks[i-1] && peaks[i] >= peaks[i+1]) hits.push(i / 100);
+        }
+        const intervals = {};
+        for (let i = 0; i < hits.length; i++) {
+          for (let j = i+1; j < Math.min(i+12, hits.length); j++) {
+            const dt = hits[j] - hits[i];
+            if (dt >= 0.3 && dt <= 1.2) {
+              const est = Math.round(60 / dt);
+              const norm = est < 75 ? est*2 : est > 165 ? Math.round(est/2) : est;
+              intervals[norm] = (intervals[norm] || 0) + 1;
+            }
+          }
+        }
+        const best = Object.entries(intervals).sort((a,b)=>b[1]-a[1])[0];
+        if (best) setBpm(Number(best[0]));
+        else bpmTxt.textContent = bpm + ' BPM';
+        ac.close();
+      } catch { bpmTxt.textContent = bpm + ' BPM'; }
+    }
+
+    function setBpm(v) {
+      bpm = Math.max(40, Math.min(240, Math.round(v)));
+      bpmTxt.textContent = bpm + ' BPM';
+      if (metroOn) { stopMetro(); startMetro(); }
+    }
+
+    function clickSound(accent) {
+      ctx = ctx || new (window.AudioContext || window.webkitAudioContext)();
+      const o = ctx.createOscillator(), g = ctx.createGain();
+      o.frequency.value = accent ? 1100 : 750;
+      g.gain.value = 0.08;
+      o.connect(g); g.connect(ctx.destination);
+      o.start(); o.stop(ctx.currentTime + 0.04);
+    }
+
+    function startMetro() {
+      stopMetro();
+      metroOn = true; metroBtn.classList.add('active'); beat = 0;
+      const tick = () => {
+        leds.forEach((l,i)=>l.classList.toggle('on', i===beat));
+        clickSound(beat === 0);
+        beat = (beat + 1) % 4;
+      };
+      tick();
+      const effBpm = bpm * Number(speed.value);
+      metroTimer = setInterval(tick, 60000 / effBpm);
+    }
+    function stopMetro() {
+      metroOn = false; metroBtn.classList.remove('active');
+      clearInterval(metroTimer); metroTimer = null;
+      leds.forEach(l=>l.classList.remove('on'));
+    }
+
+    function loadTrack(i, autoplay=false) {
+      current = i;
+      const t = tracks[i];
+      audio.src = t.url;
+      trackName.textContent = t.name;
+      loopA = loopB = null; loopTxt.textContent = '--';
+      renderList();
+      detectBpm(t.file);
+      if (autoplay) { audio.play(); playBtn.textContent = 'Pause'; }
+    }
+
+    fileInput.onchange = e => {
+      const files = [...e.target.files];
+      if (!files.length) return;
+      const startIdx = tracks.length;
+      files.forEach(f => tracks.push({ name: f.name.replace(/\.[^.]+$/, ''), file: f, url: URL.createObjectURL(f) }));
+      renderList();
+      if (current === -1) loadTrack(startIdx, false);
+    };
+
+    playBtn.onclick = () => {
+      if (!audio.src) return;
+      if (audio.paused) { audio.play(); playBtn.textContent = 'Pause'; }
+      else { audio.pause(); playBtn.textContent = 'Play'; }
+    };
+
+    speed.oninput = () => {
+      audio.playbackRate = Number(speed.value);
+      speedTxt.textContent = Number(speed.value).toFixed(2) + '×';
+      if (metroOn) startMetro();
+    };
+
+    seekBar.onclick = e => {
+      if (!audio.duration) return;
+      const r = seekBar.getBoundingClientRect();
+      audio.currentTime = ((e.clientX - r.left) / r.width) * audio.duration;
+    };
+
+    audio.ontimeupdate = () => {
+      if (!audio.duration) return;
+      if (loopB !== null && audio.currentTime >= loopB) audio.currentTime = loopA ?? 0;
+      seekFill.style.width = (audio.currentTime / audio.duration * 100) + '%';
+      timeTxt.textContent = `${fmt(audio.currentTime)} / ${fmt(audio.duration)}`;
+    };
+
+    aBtn.onclick = () => { loopA = audio.currentTime; loopTxt.textContent = `A:${fmt(loopA)} B:${loopB?fmt(loopB):'?'}`; };
+    bBtn.onclick = () => { loopB = audio.currentTime; loopTxt.textContent = `A:${loopA?fmt(loopA):'0:00'} B:${fmt(loopB)}`; };
+    clrBtn.onclick = () => { loopA = loopB = null; loopTxt.textContent = '--'; };
+
+    metroBtn.onclick = () => metroOn ? stopMetro() : startMetro();
+    document.getElementById('halfBtn').onclick = () => setBpm(bpm / 2);
+    document.getElementById('dblBtn').onclick = () => setBpm(bpm * 2);
+    document.getElementById('tapBtn').onclick = () => {
+      const now = performance.now();
+      taps = taps.filter(t => now - t < 2500);
+      taps.push(now);
+      if (taps.length >= 2) {
+        const avg = (taps[taps.length-1] - taps[0]) / (taps.length - 1);
+        setBpm(60000 / avg);
+      }
+    };
+  </script>
+</body>
+</html>
