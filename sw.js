@@ -1,4 +1,4 @@
-const CACHE_NAME = 'guitarjam-v2';
+const CACHE_NAME = 'guitarjam-v3';
 const ASSETS = [
   './',
   './index.html',
